@@ -110,17 +110,19 @@ main { padding-top: 35px; }
 
 .investment-pair {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 420px));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
   margin-bottom: 34px;
 }
-@media (max-width: 600px) {
+@media (max-width: 780px) {
   .investment-pair { grid-template-columns: 1fr; }
 }
 .payback-card .capital-amount { color: #12756c; }
 .payback-note { font-size: 13px; line-height: 1.6; color: var(--muted); }
 .capital-summary.payback-card { border-top-color: #19aa97; background: linear-gradient(120deg,#effbf8,#fff 65%); }
-#payback-value[data-empty] { font-size: 28px; }
+.capital-summary.roi-card { border-top-color: #7962bf; background: linear-gradient(120deg,#f6f2fd,#fff 65%); }
+.roi-card .capital-amount { color: #6544a4; overflow-wrap: anywhere; }
+#roi-value[data-empty], #payback-value[data-empty] { font-size: 28px; }
 .capital-summary {
   display: block;
   min-width: 0;
@@ -192,9 +194,14 @@ footer p { color: var(--muted); }
 <div class="investment-pair">
 <section id="capital-summary" class="capital-summary" aria-label="最高投入成本" aria-live="polite"></section>
 <section class="capital-summary payback-card" aria-labelledby="payback-label" aria-live="polite">
-  <div class="capital-head"><h2 id="payback-label">预计回本</h2><span id="payback-period"></span></div>
+  <div class="capital-head"><h2 id="payback-label">预计投资回本时间</h2><span id="payback-period"></span></div>
   <p id="payback-value" class="capital-amount"></p>
-  <p class="payback-note">从开业起，留足积分供货成本后，首次收回全部投入的月份。</p>
+  <p class="payback-note">从开业起，累计实收覆盖建店和已付经营支出的首个月末。未扣未来供货预留。</p>
+</section>
+<section class="capital-summary roi-card" aria-labelledby="roi-label" aria-live="polite">
+  <div class="capital-head"><h2 id="roi-label">两年投资回报率</h2><span>现金口径</span></div>
+  <p class="capital-amount" id="roi-value"></p>
+  <p id="roi-detail" class="payback-note"></p>
 </section>
 </div>
 <section class="parameters" id="parameters"><div class="section-heading"><div><h2>经营参数</h2><p>修改数值后，图表与测算同步更新。</p></div><span id="status" class="status">默认方案</span></div><div id="error" role="alert"></div><div id="groups" class="parameter-grid"></div>
@@ -232,18 +239,27 @@ function simulate(p,months=24){
  const crossing=key=>rows.find((r,i)=>i>0&&r[key]>=0&&rows.slice(0,i).some(x=>x[key]<0))?.month;
  const minAvailable=Math.min(...rows.map(row=>row.available));
  const totalCapitalNeeded=Math.max(0,p.openingCash-minAvailable);
- // Opening cash finances the store and does not count toward recovering its investment.
- let firstPaybackMonth=null;
- let hadDeficit=false;
- for (const row of rows) {
-   const balanceInCents=Math.round((row.available-p.openingCash)*100);
-   if (balanceInCents<0) hadDeficit=true;
-   else if (hadDeficit) {
-     firstPaybackMonth=row.month;
-     break;
+ // Project cash excludes financing. Only costs already paid reduce this balance.
+ let projectCash = -openingCosts;
+ let peakCashInvestment = Math.max(0, openingCosts);
+ let firstPaybackMonth = null;
+ let twoYearReturn = null;
+ for (const row of rows.slice(1)) {
+   projectCash += row.net;
+   const monthEndCash = Math.round(projectCash * 100) / 100;
+   peakCashInvestment = Math.max(peakCashInvestment, -monthEndCash);
+   if (firstPaybackMonth === null && peakCashInvestment >= 0.005 && monthEndCash >= 0) {
+     firstPaybackMonth = row.month;
+   }
+   if (row.month === 24) {
+     twoYearReturn = {
+       surplus: monthEndCash,
+       invested: peakCashInvestment,
+       percent: peakCashInvestment >= 0.005 ? monthEndCash / peakCashInvestment * 100 : null
+     };
    }
  }
- return {firstPaybackMonth,rows,last:rows.at(-1),costRate,cac,fixed,defaultShare,commissionPerOrder,openingCosts,totalCapitalNeeded,gap:Math.max(0,-minAvailable),cashGap:Math.max(0,-Math.min(...rows.map(r=>r.cash))),crossCash:crossing('cash'),crossAvailable:crossing('available')};
+ return {firstPaybackMonth,peakCashInvestment,twoYearReturn,rows,last:rows.at(-1),costRate,cac,fixed,defaultShare,commissionPerOrder,openingCosts,totalCapitalNeeded,gap:Math.max(0,-minAvailable),cashGap:Math.max(0,-Math.min(...rows.map(r=>r.cash))),crossCash:crossing('cash'),crossAvailable:crossing('available')};
 }
 
 function summarizeYears(rows) {
@@ -458,8 +474,15 @@ function renderAnnual(full,parameters){
   const paybackValue = $('#payback-value');
   paybackValue.toggleAttribute('data-empty', payback === null);
   paybackValue.textContent = payback === null
-    ? (Math.round(total * 100) === 0 ? '无需垫资' : '期内未回本')
+    ? (result.peakCashInvestment < 0.005 ? '无需垫资' : '期内未回本')
     : `第 ${payback} 个月`;
+  const roi = full.twoYearReturn;
+  const roiValue = $('#roi-value');
+  roiValue.textContent = roi.percent === null ? '不适用' : roi.percent.toFixed(2) + '%';
+  roiValue.toggleAttribute('data-empty', roi.percent === null);
+  $('#roi-detail').textContent = roi.percent === null
+    ? '前24个月无需垫资，回报率没有可用的分母。'
+    : '第24个月末累计现金盈余 ' + money(roi.surplus) + ' 万元 ÷ 前24个月最高现金投入 ' + money(roi.invested) + ' 万元。未扣未来供货预留。';
   const labels=['第一年','第二年','第三年','第四年'];
   $('#annual-grid').innerHTML=summarizeYears(full.rows).map(({year,disposableProfit,operatingCash,closingCash})=>{
     const metrics=[['可支配净利润',disposableProfit],['当年经营净现金流',operatingCash],['年末累计现金流',closingCash]];
