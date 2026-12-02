@@ -108,10 +108,23 @@ main { padding-top: 35px; }
 .annual-year dd:first-of-type { color: var(--primary); font-size: 20px; }
 .annual-year dd.negative { color: #9a541c; }
 
+.investment-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 420px));
+  gap: 16px;
+  margin-bottom: 34px;
+}
+@media (max-width: 600px) {
+  .investment-pair { grid-template-columns: 1fr; }
+}
+.payback-card .capital-amount { color: #12756c; }
+.payback-note { font-size: 13px; line-height: 1.6; color: var(--muted); }
+.capital-summary.payback-card { border-top-color: #19aa97; background: linear-gradient(120deg,#effbf8,#fff 65%); }
+#payback-value[data-empty] { font-size: 28px; }
 .capital-summary {
   display: block;
-  width: min(100%, 420px);
-  margin: 0 0 34px;
+  min-width: 0;
+  margin: 0;
   padding: 22px 25px 20px;
   border: 1px solid #dbe4fc;
   border-radius: 16px;
@@ -176,7 +189,14 @@ footer p { color: var(--muted); }
   <div id="annual-grid" class="annual-grid"></div>
   <p id="annual-explanation" class="annual-explanation" hidden></p>
 </section>
+<div class="investment-pair">
 <section id="capital-summary" class="capital-summary" aria-label="最高投入成本" aria-live="polite"></section>
+<section class="capital-summary payback-card" aria-labelledby="payback-label" aria-live="polite">
+  <div class="capital-head"><h2 id="payback-label">预计回本</h2><span id="payback-period"></span></div>
+  <p id="payback-value" class="capital-amount"></p>
+  <p class="payback-note">从开业起，留足积分供货成本后，首次收回全部投入的月份。</p>
+</section>
+</div>
 <section class="parameters" id="parameters"><div class="section-heading"><div><h2>经营参数</h2><p>修改数值后，图表与测算同步更新。</p></div><span id="status" class="status">默认方案</span></div><div id="error" role="alert"></div><div id="groups" class="parameter-grid"></div>
 <details class="advanced"><summary>更多参数 · 期初资金、建店支出与逾期回收 <span>展开调整</span></summary><div id="advanced-fields" class="parameter-grid"></div><p class="small">逾期回收参数仅作用于下方填写的现有逾期待收。默认余额为0，所以调整回收率不会改变当前曲线；新签客户按金额最终坏账率计算，不重复叠加这组回收率。</p></details></section>
 <details class="monthly"><summary>查看每月测算明细 <span>现金、核销与供货预留</span></summary><div class="table-wrap"><table><thead><tr><th>月份</th><th>新签单量</th><th>扣款回款</th><th>商品核销额</th><th>销售提成</th><th>月净现金流</th><th>累计现金流</th><th>未核销余额</th><th>供货预留</th><th>预留后资金</th></tr></thead><tbody id="monthly-data"></tbody></table></div></details>
@@ -212,7 +232,18 @@ function simulate(p,months=24){
  const crossing=key=>rows.find((r,i)=>i>0&&r[key]>=0&&rows.slice(0,i).some(x=>x[key]<0))?.month;
  const minAvailable=Math.min(...rows.map(row=>row.available));
  const totalCapitalNeeded=Math.max(0,p.openingCash-minAvailable);
- return {rows,last:rows.at(-1),costRate,cac,fixed,defaultShare,commissionPerOrder,openingCosts,totalCapitalNeeded,gap:Math.max(0,-minAvailable),cashGap:Math.max(0,-Math.min(...rows.map(r=>r.cash))),crossCash:crossing('cash'),crossAvailable:crossing('available')};
+ // Opening cash finances the store and does not count toward recovering its investment.
+ let firstPaybackMonth=null;
+ let hadDeficit=false;
+ for (const row of rows) {
+   const balanceInCents=Math.round((row.available-p.openingCash)*100);
+   if (balanceInCents<0) hadDeficit=true;
+   else if (hadDeficit) {
+     firstPaybackMonth=row.month;
+     break;
+   }
+ }
+ return {firstPaybackMonth,rows,last:rows.at(-1),costRate,cac,fixed,defaultShare,commissionPerOrder,openingCosts,totalCapitalNeeded,gap:Math.max(0,-minAvailable),cashGap:Math.max(0,-Math.min(...rows.map(r=>r.cash))),crossCash:crossing('cash'),crossAvailable:crossing('available')};
 }
 
 function summarizeYears(rows) {
@@ -422,6 +453,13 @@ function renderAnnual(full,parameters){
       <div><dt>建店支出</dt><dd>${money(opening)}<small>万元</small></dd></div>
       <div><dt>经营周转及供货预留</dt><dd>${money(operating)}<small>万元</small></dd></div>
     </dl>`;
+  const payback = result.firstPaybackMonth;
+  $('#payback-period').textContent = `前${months}个月`;
+  const paybackValue = $('#payback-value');
+  paybackValue.toggleAttribute('data-empty', payback === null);
+  paybackValue.textContent = payback === null
+    ? (Math.round(total * 100) === 0 ? '无需垫资' : '期内未回本')
+    : `第 ${payback} 个月`;
   const labels=['第一年','第二年','第三年','第四年'];
   $('#annual-grid').innerHTML=summarizeYears(full.rows).map(({year,disposableProfit,operatingCash,closingCash})=>{
     const metrics=[['可支配净利润',disposableProfit],['当年经营净现金流',operatingCash],['年末累计现金流',closingCash]];
